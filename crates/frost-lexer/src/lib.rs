@@ -4,6 +4,7 @@
 //! context-aware: quoting state, heredoc delimiters, and alias
 //! expansion all influence tokenization (matching zsh behavior).
 
+pub mod ansi_c;
 mod cursor;
 mod lexer;
 mod token;

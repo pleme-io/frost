@@ -636,15 +636,72 @@ impl<'a> Parser<'a> {
         self.parse_word()
     }
 
+    /// A Word is one or more **adjacent** word-like tokens: the lexer
+    /// splits on operators but not on whitespace, so `FOO=bar` arrives as
+    /// three tokens and `${a}${b}` as six. Adjacency — this token starting
+    /// exactly where the previous one ended — is what glues them.
+    ///
+    /// ★ Every segment goes through ONE routine, `parse_word_segment`.
+    /// Until 2026-08-07 the first token and the merged tokens had two
+    /// divergent copies of the same match, and that split caused two
+    /// silent-data-loss classes at once:
+    ///
+    ///  1. The merge copy had no arm for `${…}` / `$(…)` / `$((…))`, so
+    ///     they fell through to `Literal(text)` — `echo Z${a}` printed the
+    ///     literal `Z${a}`.
+    ///  2. Only the FIRST token advanced `end_pos`. A segment spanning
+    ///     several tokens (`${`, `a`, `}`) left it pointing at the end of
+    ///     `${`, so the next segment failed the adjacency test and became
+    ///     a separate WORD: `x=${a}${b}` assigned `AB` and dropped `CD`,
+    ///     and `x=${a}Z` tried to *run* a command called `Z`.
+    ///
+    /// One routine, plus an end position read from the parser's own
+    /// cursor rather than from the first token, makes both unconstructible
+    /// — a new token kind cannot be handled in one copy and not the other,
+    /// because there is only one copy.
     fn parse_word(&mut self) -> Word {
         let start_span = self.span();
         let mut parts = Vec::new();
 
-        // A Word is one or more adjacent word-like tokens with no whitespace separation.
-        // The lexer splits on operators but not whitespace — we use span adjacency
-        // to merge tokens like FOO, =, bar into a single word FOO=bar.
+        self.parse_word_segment(&mut parts, true);
+        let mut end_pos = self.prev_end();
+
+        // An adjacent Bang also joins (`a!=b`, `hi!` are one word in zsh
+        // script semantics — history expansion is a REPL-layer concern);
+        // it lands on the Literal fallback arm. `at_brace_in_word` lets
+        // brace expansions like `a{1,2}b` merge.
+        while self.pos < self.tokens.len()
+            && self.peek().span.start == end_pos
+            && (self.at_word() || self.at_brace_in_word() || self.kind() == TokenKind::Bang)
+        {
+            self.parse_word_segment(&mut parts, false);
+            end_pos = self.prev_end();
+        }
+
+        Word {
+            parts,
+            span: start_span,
+        }
+    }
+
+    /// End offset of the token most recently consumed by `advance`.
+    ///
+    /// This is the load-bearing half of the adjacency fix: a segment may
+    /// consume any number of tokens, and only the parser's own cursor
+    /// knows how many.
+    fn prev_end(&self) -> u32 {
+        let idx = self.pos.saturating_sub(1).min(self.tokens.len() - 1);
+        self.tokens[idx].span.end
+    }
+
+    /// Parse exactly one word segment, appending its parts.
+    ///
+    /// `first` is true only for the segment that opens the word. It gates
+    /// the single genuinely position-dependent form: a leading `~` is
+    /// tilde expansion (`~/bin`, `~user`), while a mid-word `~` is a
+    /// literal (`a~b` is one plain word, not `a` + `$HOME` + `b`).
+    fn parse_word_segment(&mut self, parts: &mut Vec<WordPart>, first: bool) {
         let tok = self.advance().clone();
-        let mut end_pos = tok.span.end;
         match tok.kind {
             TokenKind::Word | TokenKind::Number => {
                 parts.push(WordPart::Literal(tok.text.clone()));
@@ -654,7 +711,25 @@ impl<'a> Parser<'a> {
                 let inner = strip_quotes(&tok.text, '\'');
                 parts.push(WordPart::SingleQuoted(inner));
             }
-            TokenKind::DoubleQuoted | TokenKind::DollarSingleQuoted => {
+            TokenKind::DollarSingleQuoted => {
+                // `$'…'` — ANSI-C quoting. The escapes resolve HERE, once,
+                // at parse time, and the result is an ordinary
+                // single-quoted literal. Two consequences are the point:
+                // no later expansion phase may touch it (`$'[$x]'` stays
+                // `[$x]`), and `SingleQuoted` carries the quoted-empty
+                // provenance that argument counting depends on, so
+                // `x=$''` is an empty assignment rather than no word.
+                //
+                // Unblocks `eval "$(direnv export bash)"`, which emits
+                // EVERY variable as `export VAR=$'…'` — before this, every
+                // one of those lines failed and direnv state never
+                // persisted across a `cd`.
+                let inner = strip_dollar_single_quotes(&tok.text);
+                parts.push(WordPart::SingleQuoted(CompactString::from(
+                    frost_lexer::ansi_c::decode(inner),
+                )));
+            }
+            TokenKind::DoubleQuoted => {
                 // Wrap in WordPart::DoubleQuoted so the expansion engine
                 // can distinguish `"$x"` from `$x` — quoted empties
                 // must be preserved as one arg (`[ -n "" ]` = 3 args)
@@ -670,18 +745,22 @@ impl<'a> Parser<'a> {
                 parts.push(WordPart::DollarVar(CompactString::from(name)));
             }
             TokenKind::Dollar => {
-                // $VAR — the next token should be the variable name
-                if self.kind() == TokenKind::Word || self.kind() == TokenKind::Number {
+                // `$VAR` — the name must be the ADJACENT next token. A
+                // detached `$` (`echo $ foo`) is a literal dollar sign,
+                // exactly as in zsh.
+                let adjacent =
+                    self.pos < self.tokens.len() && self.peek().span.start == tok.span.end;
+                if adjacent && matches!(self.kind(), TokenKind::Word | TokenKind::Number) {
                     let name_tok = self.advance();
-                    end_pos = name_tok.span.end;
                     parts.push(WordPart::DollarVar(name_tok.text.clone()));
-                } else if matches!(
-                    self.kind(),
-                    TokenKind::Question | TokenKind::Bang | TokenKind::At | TokenKind::Star
-                ) {
+                } else if adjacent
+                    && matches!(
+                        self.kind(),
+                        TokenKind::Question | TokenKind::Bang | TokenKind::At | TokenKind::Star
+                    )
+                {
                     // Special parameters: $?, $!, $@, $*
                     let special_tok = self.advance();
-                    end_pos = special_tok.span.end;
                     let name = match special_tok.kind {
                         TokenKind::Question => "?",
                         TokenKind::Bang => "!",
@@ -690,7 +769,7 @@ impl<'a> Parser<'a> {
                         _ => unreachable!(),
                     };
                     parts.push(WordPart::DollarVar(CompactString::from(name)));
-                } else if self.at(TokenKind::Dollar) {
+                } else if adjacent && self.at(TokenKind::Dollar) {
                     // $$ — PID
                     self.advance();
                     parts.push(WordPart::DollarVar(CompactString::from("$")));
@@ -774,6 +853,10 @@ impl<'a> Parser<'a> {
             TokenKind::Backtick => {
                 parts.push(WordPart::CommandSub(Box::new(Program { commands: vec![] })));
             }
+            // Glob metacharacters keep their `WordPart::Glob` tag so the
+            // executor can recognize the word as needing filesystem
+            // globbing. Flattening them to Literal silently disables it —
+            // `sub/*` became one Literal word and stopped globbing.
             TokenKind::Star => parts.push(WordPart::Glob(GlobKind::Star)),
             TokenKind::Question => parts.push(WordPart::Glob(GlobKind::Question)),
             TokenKind::At => parts.push(WordPart::Glob(GlobKind::At)),
@@ -820,9 +903,14 @@ impl<'a> Parser<'a> {
                     body: Box::new(body),
                 });
             }
-            TokenKind::Tilde => {
-                // ~user or just ~
-                let user = if self.kind() == TokenKind::Word {
+            TokenKind::Tilde if first => {
+                // ~user or just ~ — only at the START of a word. Mid-word
+                // (`a~b`) zsh treats `~` as a literal, so the non-`first`
+                // case falls through to the Literal arm below.
+                let user = if self.pos < self.tokens.len()
+                    && self.peek().span.start == tok.span.end
+                    && self.kind() == TokenKind::Word
+                {
                     let t = self.advance();
                     t.text.clone()
                 } else {
@@ -834,107 +922,10 @@ impl<'a> Parser<'a> {
                 parts.push(WordPart::Literal(CompactString::from("=")));
             }
             _ => {
-                // Fallback: treat as literal
+                // Fallback: treat as literal. Covers `!`, a mid-word `~`,
+                // and the `{`/`}` of a brace expansion.
                 parts.push(WordPart::Literal(tok.text.clone()));
             }
-        }
-
-        // Merge adjacent tokens (no whitespace) into the same word.
-        // This handles cases like FOO=bar where the lexer splits on =,
-        // and brace expansions like a{1,2}b. An adjacent Bang also
-        // joins (`a!=b`, `hi!` are one word in zsh script semantics —
-        // history expansion is a REPL-layer concern); it lands on the
-        // Literal fallback arm below.
-        while self.pos < self.tokens.len()
-            && self.peek().span.start == end_pos
-            && (self.at_word() || self.at_brace_in_word() || self.kind() == TokenKind::Bang)
-        {
-            let next = self.advance().clone();
-            end_pos = next.span.end;
-            match next.kind {
-                TokenKind::Word | TokenKind::Number => {
-                    parts.push(WordPart::Literal(next.text.clone()));
-                }
-                TokenKind::Equals => {
-                    parts.push(WordPart::Literal(CompactString::from("=")));
-                }
-                TokenKind::DollarParam => {
-                    // A complete special-parameter token (e.g. `$#`) in a
-                    // compound word like `n=$#`. Strip the leading `$`.
-                    // (Use `next`, the merged token — not `tok`, the word's
-                    // first token.)
-                    let name = next.text.strip_prefix('$').unwrap_or(&next.text);
-                    parts.push(WordPart::DollarVar(CompactString::from(name)));
-                }
-                TokenKind::Dollar => {
-                    let adjacent =
-                        self.pos < self.tokens.len() && self.peek().span.start == end_pos;
-                    if adjacent
-                        && (self.kind() == TokenKind::Word || self.kind() == TokenKind::Number)
-                    {
-                        let name_tok = self.advance();
-                        end_pos = name_tok.span.end;
-                        parts.push(WordPart::DollarVar(name_tok.text.clone()));
-                    } else if adjacent
-                        && matches!(
-                            self.kind(),
-                            TokenKind::Question | TokenKind::Bang | TokenKind::At | TokenKind::Star
-                        )
-                    {
-                        // Special parameters: $?, $!, $@, $*. Mirror the
-                        // initial-token handling so `rc=$?` and similar
-                        // compound words get DollarVar rather than falling
-                        // through to Literal("$") + Glob(?).
-                        let special_tok = self.advance();
-                        end_pos = special_tok.span.end;
-                        let name = match special_tok.kind {
-                            TokenKind::Question => "?",
-                            TokenKind::Bang => "!",
-                            TokenKind::At => "@",
-                            TokenKind::Star => "*",
-                            _ => unreachable!(),
-                        };
-                        parts.push(WordPart::DollarVar(CompactString::from(name)));
-                    } else {
-                        parts.push(WordPart::Literal(CompactString::from("$")));
-                    }
-                }
-                // Glob metacharacters must preserve their WordPart::Glob tag so
-                // the executor can recognize the word as needing filesystem
-                // globbing. Without this, `sub/*` was parsed as a single
-                // Literal word, silently disabling glob expansion.
-                TokenKind::Star => {
-                    parts.push(WordPart::Glob(GlobKind::Star));
-                }
-                TokenKind::Question => {
-                    parts.push(WordPart::Glob(GlobKind::Question));
-                }
-                TokenKind::At => {
-                    parts.push(WordPart::Glob(GlobKind::At));
-                }
-                // Adjacent quoted segments — e.g. `ll='ls -la'` where the
-                // word is `ll=` + `'ls -la'`. Must strip the surrounding
-                // quotes here; the initial-token branch above already does
-                // so for the first token of a word.
-                TokenKind::SingleQuoted => {
-                    let inner = strip_quotes(&next.text, '\'');
-                    parts.push(WordPart::SingleQuoted(inner));
-                }
-                TokenKind::DoubleQuoted | TokenKind::DollarSingleQuoted => {
-                    // See matching comment above — wrap, don't flatten,
-                    // so quoted-empty preservation survives expansion.
-                    let inner = strip_quotes(&next.text, '"');
-                    parts.push(WordPart::DoubleQuoted(parse_double_quoted_parts(&inner)));
-                }
-                _ => {
-                    parts.push(WordPart::Literal(next.text.clone()));
-                }
-            }
-        }
-
-        Word {
-            parts,
-            span: start_span,
         }
     }
 
@@ -1719,8 +1710,72 @@ fn strip_quotes(text: &str, quote: char) -> CompactString {
     CompactString::from(s)
 }
 
+/// Strip the `$'` … `'` wrapper off an ANSI-C token, yielding the raw
+/// (still-escaped) body for `frost_lexer::ansi_c::decode`.
+///
+/// It cannot go through `strip_quotes`: the opener is TWO characters, and
+/// stripping only `'` would leave the `$`. The closing quote is optional
+/// because the lexer tolerates an unterminated quote at EOF — `$'abc`
+/// yields `abc` rather than panicking or keeping a phantom quote.
+fn strip_dollar_single_quotes(text: &str) -> &str {
+    let s = text.strip_prefix("$'").unwrap_or(text);
+    s.strip_suffix('\'').unwrap_or(s)
+}
+
+/// Parse the body of a nested `$(…)` / `` `…` `` into a `Program`.
+///
+/// Double-quoted content arrives as raw text, so a command substitution
+/// found inside it has to be re-lexed and re-parsed from that text. Going
+/// back through the real `Lexer` + `Parser` keeps ONE parser in the shell:
+/// the inner command sees the same grammar it would at top level
+/// (pipelines, redirects, `&&`, nested substitutions), rather than a
+/// second, weaker parser written for quoted context.
+fn parse_nested_program(src: &str) -> Program {
+    let mut lexer = frost_lexer::Lexer::new(src.as_bytes());
+    let mut tokens = Vec::new();
+    loop {
+        let tok = lexer.next_token();
+        let eof = tok.kind == TokenKind::Eof;
+        tokens.push(tok);
+        if eof {
+            break;
+        }
+    }
+    Parser::new(&tokens).parse()
+}
+
+/// Index one past the matching `close` for the opener at `bytes[open]`.
+/// Returns `bytes.len()` for an unbalanced opener (an unterminated `$(`
+/// at end of input consumes the rest, which is what zsh reports as a
+/// parse error and what we degrade to a literal-ish capture).
+fn matching_delim(bytes: &[u8], open: usize, open_ch: u8, close_ch: u8) -> usize {
+    let mut depth = 0i32;
+    let mut j = open;
+    while j < bytes.len() {
+        if bytes[j] == open_ch {
+            depth += 1;
+        } else if bytes[j] == close_ch {
+            depth -= 1;
+            if depth == 0 {
+                return j + 1;
+            }
+        }
+        j += 1;
+    }
+    bytes.len()
+}
+
 /// Parse double-quoted content into word parts.
-/// Handles $VAR and ${VAR} inside double quotes.
+///
+/// Handles `$VAR`, `${VAR}`, `$(cmd)`, `` `cmd` `` and `$((expr))`.
+///
+/// The substitution forms are the reason this function cannot be a
+/// literal scanner: inside double quotes zsh performs *every* expansion
+/// except word splitting and globbing. Treating `$(…)` as literal text
+/// (as this did until 2026-08-07) is not a missing feature but a SILENT
+/// WRONG ANSWER — `[ -n "$(git status --porcelain)" ]` then tests the
+/// non-empty literal `$(git status --porcelain)` and reports every repo
+/// dirty without ever running git.
 fn parse_double_quoted_parts(content: &str) -> Vec<WordPart> {
     let mut parts = Vec::new();
     let bytes = content.as_bytes();
@@ -1728,7 +1783,23 @@ fn parse_double_quoted_parts(content: &str) -> Vec<WordPart> {
     let mut literal_start = 0;
 
     while i < bytes.len() {
-        if bytes[i] == b'$' && i + 1 < bytes.len() {
+        if bytes[i] == b'`' {
+            // Backtick command substitution. Flush the literal run first.
+            if i > literal_start {
+                parts.push(WordPart::Literal(CompactString::from(
+                    &content[literal_start..i],
+                )));
+            }
+            let mut end = i + 1;
+            while end < bytes.len() && bytes[end] != b'`' {
+                end += 1;
+            }
+            parts.push(WordPart::CommandSub(Box::new(parse_nested_program(
+                &content[i + 1..end],
+            ))));
+            i = (end + 1).min(bytes.len());
+            literal_start = i;
+        } else if bytes[i] == b'$' && i + 1 < bytes.len() {
             // Flush literal before $
             if i > literal_start {
                 parts.push(WordPart::Literal(CompactString::from(
@@ -1772,10 +1843,27 @@ fn parse_double_quoted_parts(content: &str) -> Vec<WordPart> {
                 parts.push(WordPart::DollarVar(CompactString::from(name)));
                 i = end;
                 literal_start = i;
+            } else if bytes[i + 1] == b'(' && bytes.get(i + 2) == Some(&b'(') {
+                // $((expr)) — arithmetic. Scan the balanced paren run from
+                // the FIRST `(`, so `$(( (1+2) * 3 ))` closes correctly;
+                // the inner text is everything between `$((` and `))`.
+                let end = matching_delim(bytes, i + 1, b'(', b')');
+                // `end` is one past the OUTER `)`, so the expression body
+                // ends two bytes earlier — before both closing parens.
+                let expr_end = end.saturating_sub(2).max(i + 3);
+                let expr = content
+                    .get(i + 3..expr_end.min(content.len()))
+                    .unwrap_or("");
+                parts.push(WordPart::ArithSub(CompactString::from(expr)));
+                i = end;
+                literal_start = i;
             } else if bytes[i + 1] == b'(' {
-                // $(cmd) inside double quotes — simplified: treat as literal for now
-                parts.push(WordPart::Literal(CompactString::from("$(")));
-                i += 2;
+                // $(cmd) — command substitution.
+                let end = matching_delim(bytes, i + 1, b'(', b')');
+                let inner_end = end.saturating_sub(1).max(i + 2);
+                let inner = content.get(i + 2..inner_end.min(content.len())).unwrap_or("");
+                parts.push(WordPart::CommandSub(Box::new(parse_nested_program(inner))));
+                i = end;
                 literal_start = i;
             } else {
                 // Special vars: $?, $!, $$, $#, $*, $@, $0-$9
