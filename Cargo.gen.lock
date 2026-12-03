@@ -2,7 +2,7 @@
   "schema_version": 2,
   "cargo_lock_sha256": "aee410724efb3c394945577980b7e1d90ee29e6d82d223638761d7f3d858c132",
   "manifest_sha256": {
-    "Cargo.toml": "b2e9907cd3e109ba2ae5f5cac3e1d4a35bb41a2cf3391c91d9ac8db96b516a2d",
+    "Cargo.toml": "51735d7754a3a5b56fed7f0085b6cbeec6eb4b037f45b62c74dcf1519b49a548",
     "crates/frost-builtins/Cargo.toml": "9c3f46cf0585359618f321ca7f27e1a17f8728b6247848a6936e3d85c8d998a7",
     "crates/frost-compat/Cargo.toml": "fbab5dc8909d4a076781da9c7f708165e0c88364c5e43cdc9bd25652ab2ccbd9",
     "crates/frost-complete/Cargo.toml": "4cb9cae288430552cd6c21236cb29b5d06f77b8cf0407c3a30b0a4117763bb3e",
