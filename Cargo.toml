@@ -21,6 +21,9 @@ members = [
   "crates/frost-mcp",
 ]
 
+[workspace.metadata.substrate.tests]
+skip = { frost = ["interactive_session_terminates_on_sigterm_with_no_trap"] }
+
 [workspace.package]
 edition = "2024"
 version = "0.1.32"

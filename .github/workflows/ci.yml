@@ -399,6 +399,7 @@ jobs:
   known-red-ledger:
     name: known-red ledger (advisory, never blocks)
     needs: resolve-runner
+    if: ${{ vars.PLEME_RUNNER_CARGO == 'on' }}
     runs-on: ${{ needs.resolve-runner.outputs.runner }}
     continue-on-error: true
     timeout-minutes: 30
