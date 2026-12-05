@@ -118,24 +118,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Bootstrapping the resolver cannot call the resolver, so THIS job's runs-on
-  # is the one place a visibility-only ternary stays correct. Private repos
-  # route to Camelot self-hosted, public repos to free GitHub-hosted. A metered
-  # GitHub-hosted runner on a PRIVATE repo is the one outcome the org invariant
-  # in `pleme-io/actions/runner-resolve` forbids, and on 2026-08-08 that exact
-  # pin exhausted the org's Actions spending limit, blocking every private repo
-  # in pleme-io. Note a queued job on a parked Camelot costs nothing; a metered
-  # job on a private repo costs money whether or not it succeeds.
   resolve-runner:
-    name: resolve build runner
-    runs-on: ${{ github.event.repository.private && 'camelot-builder-pleme-eks' || 'ubuntu-latest' }}
-    outputs:
-      runner: ${{ steps.resolve.outputs.runner }}
-    steps:
-      - id: resolve
-        uses: pleme-io/actions/runner-resolve@main
-        with:
-          public-runner-default: "ubuntu-24.04"
+    uses: pleme-io/substrate/.github/workflows/runner-resolve.yml@main
 
   # ── The gate ───────────────────────────────────────────────────────────
   #
