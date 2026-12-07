@@ -561,7 +561,7 @@ impl<'a> Parser<'a> {
         {
             if self.at_redirect() {
                 redirects.push(self.parse_redirect());
-            } else if self.at_word() {
+            } else if self.at_word() || (self.kind() == TokenKind::LeftBrace && !words.is_empty()) {
                 words.push(self.parse_word());
             } else if self.kind() == TokenKind::Bang
                 && !(words.is_empty() && assignments.is_empty())

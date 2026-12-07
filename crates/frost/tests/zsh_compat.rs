@@ -720,3 +720,42 @@ mod a08_prefix_assignment {
         assert!(out.lines().any(|l| l == "B=2"), "B missing");
     }
 }
+
+mod d09_brace_quoting {
+    use super::*;
+    #[test]
+    fn double_quoted_braces_stay_one_word() {
+        assert_eq!(stdout(r#"printf '[%s]\n' "{a,b}""#), "[{a,b}]\n");
+    }
+    #[test]
+    fn single_quoted_braces_stay_one_word() {
+        assert_eq!(stdout(r#"printf '[%s]\n' '{a,b}'"#), "[{a,b}]\n");
+    }
+    #[test]
+    fn quoted_json_with_commas_stays_one_word() {
+        assert_eq!(
+            stdout(r#"printf '[%s]\n' "{\"a\":1,\"b\":2}""#),
+            "[{\"a\":1,\"b\":2}]\n"
+        );
+    }
+    #[test]
+    fn a_variable_holding_braces_is_not_brace_expanded() {
+        assert_eq!(stdout(r#"x='{a,b}'; printf '[%s]\n' $x"#), "[{a,b}]\n");
+    }
+    #[test]
+    fn unquoted_braces_as_an_argument_expand() {
+        assert_eq!(stdout("printf '[%s]\\n' {a,b}"), "[a]\n[b]\n");
+    }
+    #[test]
+    fn unquoted_braces_inside_a_word_expand() {
+        assert_eq!(stdout("echo x{a,b}y"), "xay xby\n");
+    }
+    #[test]
+    fn a_quoted_alternative_keeps_its_quoting() {
+        assert_eq!(stdout(r#"printf '[%s]\n' x{a,"b c"}y"#), "[xay]\n[xb cy]\n");
+    }
+    #[test]
+    fn a_brace_group_still_parses() {
+        assert_eq!(stdout("{ echo grouped; }"), "grouped\n");
+    }
+}

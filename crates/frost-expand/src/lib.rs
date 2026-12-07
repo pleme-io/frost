@@ -1655,6 +1655,54 @@ pub fn expand_braces(input: &str) -> Vec<String> {
     }
 }
 
+const BRACE_OPAQUE_BASE: u32 = 0xF0000;
+
+pub fn expand_braces_in_word(word: &Word) -> Vec<Word> {
+    let mut template = String::new();
+    for (i, part) in word.parts.iter().enumerate() {
+        match part {
+            WordPart::Literal(s) => template.push_str(s),
+            _ => template.push(opaque_char(i)),
+        }
+    }
+    if find_brace_group(&template).is_none() {
+        return vec![word.clone()];
+    }
+    expand_braces(&template)
+        .into_iter()
+        .map(|t| Word {
+            parts: parts_of_template(&t, &word.parts),
+            span: word.span,
+        })
+        .collect()
+}
+
+fn opaque_char(i: usize) -> char {
+    char::from_u32(BRACE_OPAQUE_BASE + i as u32).unwrap_or('\u{FFFD}')
+}
+
+fn parts_of_template(t: &str, original: &[WordPart]) -> Vec<WordPart> {
+    let mut parts = Vec::new();
+    let mut lit = String::new();
+    for c in t.chars() {
+        let idx = (c as u32).checked_sub(BRACE_OPAQUE_BASE).map(|n| n as usize);
+        match idx.and_then(|n| original.get(n)) {
+            Some(part) => {
+                if !lit.is_empty() {
+                    parts.push(WordPart::Literal(CompactString::from(lit.as_str())));
+                    lit.clear();
+                }
+                parts.push(part.clone());
+            }
+            None => lit.push(c),
+        }
+    }
+    if !lit.is_empty() || parts.is_empty() {
+        parts.push(WordPart::Literal(CompactString::from(lit.as_str())));
+    }
+    parts
+}
+
 /// Find the first balanced `{...}` group, returning (prefix, alternatives, suffix).
 fn find_brace_group(s: &str) -> Option<(&str, Vec<String>, &str)> {
     let bytes = s.as_bytes();

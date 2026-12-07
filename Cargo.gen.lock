@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "cargo_lock_sha256": "aee410724efb3c394945577980b7e1d90ee29e6d82d223638761d7f3d858c132",
+  "cargo_lock_sha256": "54eed002c1a8e7d57291bce90df71feba3fe28a282cfb0cfee0951f67582b76d",
   "manifest_sha256": {
     "Cargo.toml": "51735d7754a3a5b56fed7f0085b6cbeec6eb4b037f45b62c74dcf1519b49a548",
     "crates/frost-builtins/Cargo.toml": "9c3f46cf0585359618f321ca7f27e1a17f8728b6247848a6936e3d85c8d998a7",
@@ -301,7 +301,7 @@
         "build_dependencies": [],
         "features": []
       },
-      "awase-0.1.0-afa79c28177c5dbbe7ad185fd63d6a136f12cd73": {
+      "awase-0.1.12-99681ad73d3d01f36240f7c8237d3d5f6a53b937": {
         "runtime_dependencies": [
           {
             "name": "serde",
@@ -2215,7 +2215,7 @@
         "runtime_dependencies": [
           {
             "name": "awase",
-            "package_key": "awase-0.1.0-afa79c28177c5dbbe7ad185fd63d6a136f12cd73",
+            "package_key": "awase-0.1.12-99681ad73d3d01f36240f7c8237d3d5f6a53b937",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -11212,7 +11212,7 @@
     "autocfg-1.5.1": {
       "edition": "2015"
     },
-    "awase-0.1.0-afa79c28177c5dbbe7ad185fd63d6a136f12cd73": {
+    "awase-0.1.12-99681ad73d3d01f36240f7c8237d3d5f6a53b937": {
       "edition": "2024"
     },
     "backtrace-0.3.76": {
@@ -12147,7 +12147,7 @@
     }
   },
   "git_nar_sha256": {
-    "awase-0.1.0-afa79c28177c5dbbe7ad185fd63d6a136f12cd73": "sha256-xdRG+nNbOTbYbPmT7DmRL87/lkccIYhDI4FPOQif+Uc=",
+    "awase-0.1.12-99681ad73d3d01f36240f7c8237d3d5f6a53b937": "sha256-H8XJgw0ONyzdFcuczmVpvPfHd0ka6ueirxHn+hzkjv0=",
     "espelho-0.1.0-e1ff733cb78637c1d38eac46abbfe2d7719dd5af": "sha256-mX8YVMxg+W4ea5ofdL5KLid6S5oKiGN48angjAj8OVc=",
     "gen-macros-0.1.10-712c3466375ddb1d6876193f2afb0798d30efb70": "sha256-7BNW4JfFa8nTvkq9O7Thxt1P6fSgcmPU4sthBdBfMgM=",
     "gen-platform-0.1.10-712c3466375ddb1d6876193f2afb0798d30efb70": "sha256-7BNW4JfFa8nTvkq9O7Thxt1P6fSgcmPU4sthBdBfMgM=",

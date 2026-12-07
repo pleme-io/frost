@@ -1612,14 +1612,12 @@ impl<'env> Executor<'env> {
     /// differ on unquoted `$(…)`, which zsh splits (`set -- $(echo a b c)`
     /// gives 3 params) while `x=$(echo a b c)` keeps one value.
     pub fn expand_word_multi(&mut self, word: &Word) -> Vec<String> {
-        let bridge = ExpandBridge::new(self.env);
-        let parts = frost_expand::expand_word_fields(word, &bridge);
-        self.apply_expand_effects(bridge.into_effects());
-        // Apply brace expansion to each resulting word
         let mut result = Vec::new();
-        for part in parts {
-            let expanded = frost_expand::expand_braces(&part);
-            result.extend(expanded);
+        for w in frost_expand::expand_braces_in_word(word) {
+            let bridge = ExpandBridge::new(self.env);
+            let fields = frost_expand::expand_word_fields(&w, &bridge);
+            self.apply_expand_effects(bridge.into_effects());
+            result.extend(fields);
         }
         result
     }

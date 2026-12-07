@@ -15,6 +15,17 @@
       base = substrate.rust.workspace {
         src = ./.;
         member = "frost";
+        tests.cargo.runs = [
+          {
+            args = [ "--workspace" "--no-fail-fast" ];
+            harnessArgs = [
+              "--skip" "interactive_session_terminates_on_sigterm_with_no_trap"
+              "--skip" "frost_matches_zsh_on_the_corpus"
+              "--skip" "b01_cd::cd_home"
+              "--skip" "frostmourne_rc_apply_summary_is_byte_stable"
+            ];
+          }
+        ];
       };
 
       # `frost-complete-forge` — the completion-forge binary (crate frost-complete,

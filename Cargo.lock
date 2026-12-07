@@ -152,8 +152,8 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "awase"
-version = "0.1.0"
-source = "git+https://github.com/pleme-io/awase#afa79c28177c5dbbe7ad185fd63d6a136f12cd73"
+version = "0.1.12"
+source = "git+https://github.com/pleme-io/awase#99681ad73d3d01f36240f7c8237d3d5f6a53b937"
 dependencies = [
  "serde",
  "thiserror 2.0.18",
